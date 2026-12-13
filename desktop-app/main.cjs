@@ -1,6 +1,16 @@
-const { app, BrowserWindow, shell } = require('electron');
+
+const { app, BrowserWindow, ipcMain } = require('electron');
+const path = require('path');
 
 const SITE_URL = 'https://fortnite-ultimate-tweaks.higgsfield.app';
+
+ipcMain.handle('windows:getStatus', () => {
+  return {
+    connected: true,
+    platform: process.platform,
+    version: process.getSystemVersion()
+  };
+});
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -12,6 +22,7 @@ function createWindow() {
     autoHideMenuBar: true,
     backgroundColor: '#0b0d12',
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
@@ -19,14 +30,11 @@ function createWindow() {
   });
 
   win.loadURL(SITE_URL);
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) shell.openExternal(url);
-    return { action: 'deny' };
-  });
 }
 
 app.whenReady().then(() => {
   createWindow();
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -35,3 +43,4 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
