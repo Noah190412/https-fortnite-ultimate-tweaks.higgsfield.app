@@ -1,7 +1,8 @@
+
 {
   "name": "fortnite-ultimate-tweaks-desktop",
-  "version": "1.0.0",
-  "description": "Desktop wrapper for Fortnite Ultimate Tweaks",
+  "version": "1.0.1",
+  "description": "Fortnite Ultimate Tweaks Windows App",
   "main": "main.cjs",
   "author": "",
   "license": "UNLICENSED",
@@ -16,9 +17,23 @@
   "build": {
     "appId": "com.frametweaks.desktop",
     "productName": "Fortnite Ultimate Tweaks",
-    "directories": { "output": "dist" },
-    "files": ["main.cjs", "package.json"],
-    "win": { "target": ["nsis"], "artifactName": "Fortnite-Ultimate-Tweaks-Setup-${version}.${ext}" },
-    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "createStartMenuShortcut": true }
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "package.json"
+    ],
+    "win": {
+      "target": ["nsis"],
+      "artifactName": "Fortnite-Ultimate-Tweaks-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
   }
 }
