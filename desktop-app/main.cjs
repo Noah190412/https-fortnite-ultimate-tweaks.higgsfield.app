@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 
@@ -104,6 +105,106 @@ const TWEAK_CHECKS = {
     script: 'powercfg /getactivescheme'
   }
 };
+
+
+// Only these reversible Windows changes are currently supported.
+// Snapshots are stored locally before the first change and are never overwritten.
+const REVERSIBLE_TWEAKS = {
+  'win-game-mode': {
+    name: 'Windows Game Mode',
+    snapshot: "$k='HKCU:\\Software\\Microsoft\\GameBar'; $exists=Test-Path $k; $p=Get-ItemProperty -Path $k -ErrorAction SilentlyContinue; $v=@{}; foreach($n in @('AutoGameModeEnabled','AllowAutoGameMode')) { $has=$null -ne $p -and ($p.PSObject.Properties.Name -contains $n); $v[$n]=@{exists=$has;value=$(if($has){[int]$p.$n}else{$null})} }; [pscustomobject]@{keyExists=$exists;values=$v}|ConvertTo-Json -Compress -Depth 5",
+    apply: "$k='HKCU:\\Software\\Microsoft\\GameBar'; New-Item -Path $k -Force|Out-Null; Set-ItemProperty -Path $k -Name AutoGameModeEnabled -Type DWord -Value 1; Set-ItemProperty -Path $k -Name AllowAutoGameMode -Type DWord -Value 1",
+    restore: "$b=$env:TWEAK_BACKUP|ConvertFrom-Json; $k='HKCU:\\Software\\Microsoft\\GameBar'; if($b.keyExists){New-Item -Path $k -Force|Out-Null; foreach($n in @('AutoGameModeEnabled','AllowAutoGameMode')){$x=$b.values.$n;if($x.exists){Set-ItemProperty -Path $k -Name $n -Type DWord -Value ([int]$x.value)}else{Remove-ItemProperty -Path $k -Name $n -ErrorAction SilentlyContinue}}}else{Remove-Item -Path $k -Recurse -Force -ErrorAction SilentlyContinue}"
+  },
+  'win-capture': {
+    name: 'Game DVR und Hintergrundaufnahme',
+    snapshot: "$items=@(@{path='HKCU:\\System\\GameConfigStore';name='GameDVR_Enabled'},@{path='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR';name='AppCaptureEnabled'}); $out=@(); foreach($i in $items){$exists=Test-Path $i.path;$p=Get-ItemProperty -Path $i.path -ErrorAction SilentlyContinue;$has=$null -ne $p -and ($p.PSObject.Properties.Name -contains $i.name);$out+=@{path=$i.path;name=$i.name;keyExists=$exists;valueExists=$has;value=$(if($has){[int]$p.($i.name)}else{$null})}}; ConvertTo-Json -InputObject $out -Compress -Depth 4",
+    apply: "New-Item -Path 'HKCU:\\System\\GameConfigStore' -Force|Out-Null; Set-ItemProperty -Path 'HKCU:\\System\\GameConfigStore' -Name GameDVR_Enabled -Type DWord -Value 0; New-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Force|Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\GameDVR' -Name AppCaptureEnabled -Type DWord -Value 0",
+    restore: "$items=$env:TWEAK_BACKUP|ConvertFrom-Json; foreach($i in $items){if($i.keyExists){New-Item -Path $i.path -Force|Out-Null;if($i.valueExists){Set-ItemProperty -Path $i.path -Name $i.name -Type DWord -Value ([int]$i.value)}else{Remove-ItemProperty -Path $i.path -Name $i.name -ErrorAction SilentlyContinue}}else{Remove-Item -Path $i.path -Recurse -Force -ErrorAction SilentlyContinue}}"
+  },
+  'win-power': {
+    name: 'Windows-Energieplan (Höchstleistung)',
+    snapshot: "$s=powercfg /getactivescheme | Out-String; if($s -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})'){$Matches[1]}else{throw 'Aktiver Energieplan konnte nicht ermittelt werden.'}",
+    apply: "powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c; if($LASTEXITCODE -ne 0){throw 'Höchstleistungs-Energieplan konnte nicht aktiviert werden.'}",
+    restore: "powercfg /setactive $env:TWEAK_BACKUP; if($LASTEXITCODE -ne 0){throw 'Gesicherter Energieplan konnte nicht wiederhergestellt werden.'}"
+  }
+};
+
+const backupFile = () => path.join(app.getPath('userData'), 'tweak-backups.json');
+function loadBackups() {
+  try { return JSON.parse(fs.readFileSync(backupFile(), 'utf8')); }
+  catch { return {}; }
+}
+function saveBackups(backups) {
+  fs.mkdirSync(path.dirname(backupFile()), { recursive: true });
+  const temp = backupFile() + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify(backups, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temp, backupFile());
+}
+async function runPowerShell(script, extraEnv = {}) {
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024, env: { ...process.env, ...extraEnv } }
+  );
+  return stdout.trim();
+}
+function validateTweakIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 32 ||
+      ids.some((id) => typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(REVERSIBLE_TWEAKS, id))) {
+    throw new Error('Diese Auswahl enthält Tweaks, die noch nicht sicher angewendet werden können. Wähle nur unterstützte Windows-Tweaks.');
+  }
+  return [...new Set(ids)];
+}
+
+ipcMain.handle('windows:applyTweaks', async (event, ids) => {
+  assertTrustedSender(event);
+  if (process.platform !== 'win32') throw new Error('Änderungen sind nur unter Windows verfügbar.');
+  const selected = validateTweakIds(ids);
+  const backups = loadBackups();
+  const results = [];
+  for (const id of selected) {
+    const tweak = REVERSIBLE_TWEAKS[id];
+    try {
+      if (!backups[id]) {
+        const raw = await runPowerShell(tweak.snapshot);
+        backups[id] = { snapshot: id === 'win-power' ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };
+        saveBackups(backups);
+      }
+      await runPowerShell(tweak.apply);
+      results.push({ id, name: tweak.name, status: 'applied', details: 'Änderung wurde angewendet. Die ursprüngliche Einstellung ist lokal gesichert.' });
+    } catch (error) {
+      results.push({ id, name: tweak.name, status: 'error', details: error?.message || 'Änderung fehlgeschlagen.' });
+    }
+  }
+  return { results };
+});
+
+ipcMain.handle('windows:restoreTweaks', async (event, ids) => {
+  assertTrustedSender(event);
+  if (process.platform !== 'win32') throw new Error('Wiederherstellen ist nur unter Windows verfügbar.');
+  const selected = validateTweakIds(ids);
+  const backups = loadBackups();
+  const results = [];
+  for (const id of selected) {
+    const tweak = REVERSIBLE_TWEAKS[id];
+    if (!backups[id]) {
+      results.push({ id, name: tweak.name, status: 'no-backup', details: 'Für diesen Tweak wurde in dieser App noch keine Sicherung erstellt.' });
+      continue;
+    }
+    try {
+      const snapshot = backups[id].snapshot;
+      const backupValue = id === 'win-power' ? String(snapshot) : JSON.stringify(snapshot);
+      await runPowerShell(tweak.restore, { TWEAK_BACKUP: backupValue });
+      delete backups[id];
+      saveBackups(backups);
+      results.push({ id, name: tweak.name, status: 'restored', details: 'Ursprüngliche Einstellung wurde wiederhergestellt.' });
+    } catch (error) {
+      results.push({ id, name: tweak.name, status: 'error', details: error?.message || 'Wiederherstellen fehlgeschlagen.' });
+    }
+  }
+  return { results };
+});
 
 function assertTrustedSender(event) {
   const senderUrl = event.senderFrame?.url;
