@@ -151,6 +151,368 @@ const REVERSIBLE_TWEAKS = {
     snapshot: "$s=powercfg /getactivescheme | Out-String; if($s -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})'){$Matches[1]}else{throw 'Aktiver Energieplan konnte nicht ermittelt werden.'}",
     apply: "powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c; if($LASTEXITCODE -ne 0){throw 'Höchstleistungs-Energieplan konnte nicht aktiviert werden.'}",
     restore: "powercfg /setactive $env:TWEAK_BACKUP; if($LASTEXITCODE -ne 0){throw 'Gesicherter Energieplan konnte nicht wiederhergestellt werden.'}"
+  },
+  'fn-replays': {
+    name: 'Fortnite-Wiederholungen',
+    snapshot: "$p=Join-Path $env:LOCALAPPDATA 'FortniteGame\\Saved\\Config\\WindowsClient\\GameUserSettings.ini'; if(-not (Test-Path $p)){throw 'Fortnite-Konfigurationsdatei nicht gefunden. Starte Fortnite einmal und versuche es erneut.'}; $content=[IO.File]::ReadAllText($p); @{path=$p;contentBase64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($content))}|ConvertTo-Json -Compress",
+    apply: "if(Get-Process FortniteClient-Win64-Shipping -ErrorAction SilentlyContinue){throw 'Bitte Fortnite vor der Änderung vollständig schließen.'}; $p=Join-Path $env:LOCALAPPDATA 'FortniteGame\\Saved\\Config\\WindowsClient\\GameUserSettings.ini'; if(-not (Test-Path $p)){throw 'Fortnite-Konfigurationsdatei nicht gefunden.'}; $s=[IO.File]::ReadAllText($p); if($s -match '(?m)^bEnableReplayRecording='){ $s=[regex]::Replace($s,'(?m)^bEnableReplayRecording=.* = () => path.join(app.getPath('userData'), 'tweak-backups.json');
+function loadBackups() {
+  try { return JSON.parse(fs.readFileSync(backupFile(), 'utf8')); }
+  catch { return {}; }
+}
+function saveBackups(backups) {
+  fs.mkdirSync(path.dirname(backupFile()), { recursive: true });
+  const temp = backupFile() + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify(backups, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temp, backupFile());
+}
+async function runPowerShell(script, extraEnv = {}) {
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`],
+    { windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024, env: { ...process.env, ...extraEnv } }
+  );
+  return stdout.trim();
+}
+function validateTweakIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 32 ||
+      ids.some((id) => typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(REVERSIBLE_TWEAKS, id))) {
+    throw new Error('Diese Auswahl enthält Tweaks, die noch nicht sicher angewendet werden können. Wähle nur unterstützte Windows-Tweaks.');
+  }
+  return [...new Set(ids)];
+}
+
+ipcMain.handle('windows:applyTweaks', async (event, ids) => {
+  assertTrustedSender(event);
+  if (process.platform !== 'win32') throw new Error('Änderungen sind nur unter Windows verfügbar.');
+  const selected = validateTweakIds(ids);
+  const backups = loadBackups();
+  const results = [];
+  for (const id of selected) {
+    const tweak = REVERSIBLE_TWEAKS[id];
+    const backupKey = ['cpu-amd-power', 'cpu-intel-power'].includes(id) ? 'win-power' : id;
+    try {
+      if (!backups[backupKey]) {
+        const raw = await runPowerShell(tweak.snapshot);
+        backups[backupKey] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };
+        saveBackups(backups);
+      }
+      await runPowerShell(tweak.apply);
+      results.push({ id, name: tweak.name, status: 'applied', details: 'Änderung wurde angewendet. Die ursprüngliche Einstellung ist lokal gesichert.' });
+    } catch (error) {
+      results.push({ id, name: tweak.name, status: 'error', details: error?.message || 'Änderung fehlgeschlagen.' });
+    }
+  }
+  return { results };
+});
+
+ipcMain.handle('windows:restoreTweaks', async (event, ids) => {
+  assertTrustedSender(event);
+  if (process.platform !== 'win32') throw new Error('Wiederherstellen ist nur unter Windows verfügbar.');
+  const selected = validateTweakIds(ids);
+  const backups = loadBackups();
+  const results = [];
+  for (const id of selected) {
+    const tweak = REVERSIBLE_TWEAKS[id];
+    const backupKey = ['cpu-amd-power', 'cpu-intel-power'].includes(id) ? 'win-power' : id;
+    if (!backups[backupKey]) {
+      results.push({ id, name: tweak.name, status: 'no-backup', details: 'Für diesen Tweak wurde in dieser App noch keine Sicherung erstellt.' });
+      continue;
+    }
+    try {
+      const snapshot = backups[backupKey].snapshot;
+      const backupValue = ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? String(snapshot) : JSON.stringify(snapshot);
+      await runPowerShell(tweak.restore, { TWEAK_BACKUP: backupValue });
+      delete backups[backupKey];
+      saveBackups(backups);
+      results.push({ id, name: tweak.name, status: 'restored', details: 'Ursprüngliche Einstellung wurde wiederhergestellt.' });
+    } catch (error) {
+      results.push({ id, name: tweak.name, status: 'error', details: error?.message || 'Wiederherstellen fehlgeschlagen.' });
+    }
+  }
+  return { results };
+});
+
+function assertTrustedSender(event) {
+  const senderUrl = event.senderFrame?.url;
+  if (!senderUrl || new URL(senderUrl).origin !== new URL(SITE_URL).origin) {
+    throw new Error('Nicht erlaubter Aufrufer.');
+  }
+}
+
+async function runReadOnlyPowerShell(script) {
+  if (process.platform !== 'win32') {
+    throw new Error('Diese Prüfung ist nur unter Windows verfügbar.');
+  }
+
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { windowsHide: true, timeout: 12000, maxBuffer: 256 * 1024 }
+  );
+  return stdout.trim() || 'Keine passenden Informationen gefunden.';
+}
+
+ipcMain.handle('windows:getStatus', (event) => {
+  assertTrustedSender(event);
+  return {
+    connected: process.platform === 'win32',
+    platform: process.platform,
+    version: process.getSystemVersion(),
+    integrationVersion: '1.3.0'
+  };
+});
+
+ipcMain.handle('windows:inspectTweaks', async (event, ids) => {
+  assertTrustedSender(event);
+  if (process.platform !== 'win32') {
+    throw new Error('Die Windows-Anbindung ist nur unter Windows verfügbar.');
+  }
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 32) {
+    throw new Error('Bitte wähle zwischen 1 und 32 Einstellungen aus.');
+  }
+  if (ids.some((id) => typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(TWEAK_CHECKS, id))) {
+    throw new Error('Die Auswahl enthält eine unbekannte Einstellung.');
+  }
+
+  const uniqueIds = [...new Set(ids)];
+  const results = [];
+  for (const id of uniqueIds) {
+    const check = TWEAK_CHECKS[id];
+    if (check.manual) {
+      results.push({ id, name: check.name, status: 'manual', details: check.manual });
+      continue;
+    }
+    try {
+      const details = await runReadOnlyPowerShell(check.script);
+      results.push({ id, name: check.name, status: 'checked', details });
+    } catch (error) {
+      results.push({
+        id,
+        name: check.name,
+        status: 'unavailable',
+        details: error?.message || 'Die Einstellung konnte nicht ausgelesen werden.'
+      });
+    }
+  }
+  return { inspectedAt: new Date().toISOString(), results };
+});
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 900,
+    minHeight: 650,
+    title: 'Fortnite Ultimate Tweaks',
+    autoHideMenuBar: true,
+    backgroundColor: '#0b0d12',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (new URL(url).origin !== new URL(SITE_URL).origin) event.preventDefault();
+  });
+  win.loadURL(SITE_URL);
+}
+
+app.whenReady().then(() => {
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+,'bEnableReplayRecording=False') } elseif($s -match '(?m)^\\[/Script/FortniteGame.FortGameUserSettings\\]\\s* = () => path.join(app.getPath('userData'), 'tweak-backups.json');
+function loadBackups() {
+  try { return JSON.parse(fs.readFileSync(backupFile(), 'utf8')); }
+  catch { return {}; }
+}
+function saveBackups(backups) {
+  fs.mkdirSync(path.dirname(backupFile()), { recursive: true });
+  const temp = backupFile() + '.tmp';
+  fs.writeFileSync(temp, JSON.stringify(backups, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(temp, backupFile());
+}
+async function runPowerShell(script, extraEnv = {}) {
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`],
+    { windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024, env: { ...process.env, ...extraEnv } }
+  );
+  return stdout.trim();
+}
+function validateTweakIds(ids) {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 32 ||
+      ids.some((id) => typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(REVERSIBLE_TWEAKS, id))) {
+    throw new Error('Diese Auswahl enthält Tweaks, die noch nicht sicher angewendet werden können. Wähle nur unterstützte Windows-Tweaks.');
+  }
+  return [...new Set(ids)];
+}
+
+ipcMain.handle('windows:applyTweaks', async (event, ids) => {
+  assertTrustedSender(event);
+  if (process.platform !== 'win32') throw new Error('Änderungen sind nur unter Windows verfügbar.');
+  const selected = validateTweakIds(ids);
+  const backups = loadBackups();
+  const results = [];
+  for (const id of selected) {
+    const tweak = REVERSIBLE_TWEAKS[id];
+    const backupKey = ['cpu-amd-power', 'cpu-intel-power'].includes(id) ? 'win-power' : id;
+    try {
+      if (!backups[backupKey]) {
+        const raw = await runPowerShell(tweak.snapshot);
+        backups[backupKey] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };
+        saveBackups(backups);
+      }
+      await runPowerShell(tweak.apply);
+      results.push({ id, name: tweak.name, status: 'applied', details: 'Änderung wurde angewendet. Die ursprüngliche Einstellung ist lokal gesichert.' });
+    } catch (error) {
+      results.push({ id, name: tweak.name, status: 'error', details: error?.message || 'Änderung fehlgeschlagen.' });
+    }
+  }
+  return { results };
+});
+
+ipcMain.handle('windows:restoreTweaks', async (event, ids) => {
+  assertTrustedSender(event);
+  if (process.platform !== 'win32') throw new Error('Wiederherstellen ist nur unter Windows verfügbar.');
+  const selected = validateTweakIds(ids);
+  const backups = loadBackups();
+  const results = [];
+  for (const id of selected) {
+    const tweak = REVERSIBLE_TWEAKS[id];
+    const backupKey = ['cpu-amd-power', 'cpu-intel-power'].includes(id) ? 'win-power' : id;
+    if (!backups[backupKey]) {
+      results.push({ id, name: tweak.name, status: 'no-backup', details: 'Für diesen Tweak wurde in dieser App noch keine Sicherung erstellt.' });
+      continue;
+    }
+    try {
+      const snapshot = backups[backupKey].snapshot;
+      const backupValue = ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? String(snapshot) : JSON.stringify(snapshot);
+      await runPowerShell(tweak.restore, { TWEAK_BACKUP: backupValue });
+      delete backups[backupKey];
+      saveBackups(backups);
+      results.push({ id, name: tweak.name, status: 'restored', details: 'Ursprüngliche Einstellung wurde wiederhergestellt.' });
+    } catch (error) {
+      results.push({ id, name: tweak.name, status: 'error', details: error?.message || 'Wiederherstellen fehlgeschlagen.' });
+    }
+  }
+  return { results };
+});
+
+function assertTrustedSender(event) {
+  const senderUrl = event.senderFrame?.url;
+  if (!senderUrl || new URL(senderUrl).origin !== new URL(SITE_URL).origin) {
+    throw new Error('Nicht erlaubter Aufrufer.');
+  }
+}
+
+async function runReadOnlyPowerShell(script) {
+  if (process.platform !== 'win32') {
+    throw new Error('Diese Prüfung ist nur unter Windows verfügbar.');
+  }
+
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    { windowsHide: true, timeout: 12000, maxBuffer: 256 * 1024 }
+  );
+  return stdout.trim() || 'Keine passenden Informationen gefunden.';
+}
+
+ipcMain.handle('windows:getStatus', (event) => {
+  assertTrustedSender(event);
+  return {
+    connected: process.platform === 'win32',
+    platform: process.platform,
+    version: process.getSystemVersion(),
+    integrationVersion: '1.3.0'
+  };
+});
+
+ipcMain.handle('windows:inspectTweaks', async (event, ids) => {
+  assertTrustedSender(event);
+  if (process.platform !== 'win32') {
+    throw new Error('Die Windows-Anbindung ist nur unter Windows verfügbar.');
+  }
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 32) {
+    throw new Error('Bitte wähle zwischen 1 und 32 Einstellungen aus.');
+  }
+  if (ids.some((id) => typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(TWEAK_CHECKS, id))) {
+    throw new Error('Die Auswahl enthält eine unbekannte Einstellung.');
+  }
+
+  const uniqueIds = [...new Set(ids)];
+  const results = [];
+  for (const id of uniqueIds) {
+    const check = TWEAK_CHECKS[id];
+    if (check.manual) {
+      results.push({ id, name: check.name, status: 'manual', details: check.manual });
+      continue;
+    }
+    try {
+      const details = await runReadOnlyPowerShell(check.script);
+      results.push({ id, name: check.name, status: 'checked', details });
+    } catch (error) {
+      results.push({
+        id,
+        name: check.name,
+        status: 'unavailable',
+        details: error?.message || 'Die Einstellung konnte nicht ausgelesen werden.'
+      });
+    }
+  }
+  return { inspectedAt: new Date().toISOString(), results };
+});
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 900,
+    minHeight: 650,
+    title: 'Fortnite Ultimate Tweaks',
+    autoHideMenuBar: true,
+    backgroundColor: '#0b0d12',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true
+    }
+  });
+
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (new URL(url).origin !== new URL(SITE_URL).origin) event.preventDefault();
+  });
+  win.loadURL(SITE_URL);
+}
+
+app.whenReady().then(() => {
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+){ $s=[regex]::Replace($s,'(?m)(^\\[/Script/FortniteGame.FortGameUserSettings\\]\\s*$)','$1'+[Environment]::NewLine+'bEnableReplayRecording=False',1) } else { $s += [Environment]::NewLine+'[/Script/FortniteGame.FortGameUserSettings]'+[Environment]::NewLine+'bEnableReplayRecording=False'+[Environment]::NewLine }; [IO.File]::WriteAllText($p,$s,[Text.UTF8Encoding]::new($false))",
+    restore: "$b=$env:TWEAK_BACKUP|ConvertFrom-Json; [IO.File]::WriteAllBytes($b.path,[Convert]::FromBase64String($b.contentBase64))"
   }
 };
 
