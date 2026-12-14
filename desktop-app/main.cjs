@@ -232,7 +232,7 @@ ipcMain.handle('windows:getStatus', (event) => {
     connected: process.platform === 'win32',
     platform: process.platform,
     version: process.getSystemVersion(),
-    integrationVersion: '1.1.0'
+    integrationVersion: '1.2.0'
   };
 });
 
