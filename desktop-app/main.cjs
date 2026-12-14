@@ -189,10 +189,11 @@ ipcMain.handle('windows:applyTweaks', async (event, ids) => {
   const results = [];
   for (const id of selected) {
     const tweak = REVERSIBLE_TWEAKS[id];
+    const backupKey = ['cpu-amd-power', 'cpu-intel-power'].includes(id) ? 'win-power' : id;
     try {
-      if (!backups[id]) {
+      if (!backups[backupKey]) {
         const raw = await runPowerShell(tweak.snapshot);
-        backups[id] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };
+        backups[backupKey] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };
         saveBackups(backups);
       }
       await runPowerShell(tweak.apply);
@@ -212,15 +213,16 @@ ipcMain.handle('windows:restoreTweaks', async (event, ids) => {
   const results = [];
   for (const id of selected) {
     const tweak = REVERSIBLE_TWEAKS[id];
-    if (!backups[id]) {
+    const backupKey = ['cpu-amd-power', 'cpu-intel-power'].includes(id) ? 'win-power' : id;
+    if (!backups[backupKey]) {
       results.push({ id, name: tweak.name, status: 'no-backup', details: 'Für diesen Tweak wurde in dieser App noch keine Sicherung erstellt.' });
       continue;
     }
     try {
-      const snapshot = backups[id].snapshot;
+      const snapshot = backups[backupKey].snapshot;
       const backupValue = ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? String(snapshot) : JSON.stringify(snapshot);
       await runPowerShell(tweak.restore, { TWEAK_BACKUP: backupValue });
-      delete backups[id];
+      delete backups[backupKey];
       saveBackups(backups);
       results.push({ id, name: tweak.name, status: 'restored', details: 'Ursprüngliche Einstellung wurde wiederhergestellt.' });
     } catch (error) {
