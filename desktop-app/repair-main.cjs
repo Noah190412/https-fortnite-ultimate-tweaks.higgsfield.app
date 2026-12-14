@@ -28,13 +28,17 @@ fixed = fixed.replace("  'win-game-mode': {", String.raw`  'input-mouse-accel': 
     script: "Get-Service BITS,DoSvc,SysMain,WSearch -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.DisplayName): $($_.Status)\" }"
   },
   'win-game-mode': {`);
-fixed = fixed.replace("  'cpu-amd-power': {", String.raw`  'input-mouse-accel': {
+const reversibleIndex = fixed.indexOf('const REVERSIBLE_TWEAKS = {');
+const beforeReversible = fixed.slice(0, reversibleIndex);
+let reversible = fixed.slice(reversibleIndex);
+reversible = reversible.replace("  'cpu-amd-power': {", String.raw`  'input-mouse-accel': {
     name: 'Mausbeschleunigung deaktivieren',
     snapshot: "$p=Get-ItemProperty 'HKCU:\\Control Panel\\Mouse'; @{MouseSpeed=[string]$p.MouseSpeed;MouseThreshold1=[string]$p.MouseThreshold1;MouseThreshold2=[string]$p.MouseThreshold2}|ConvertTo-Json -Compress",
     apply: "$k='HKCU:\\Control Panel\\Mouse'; Set-ItemProperty -Path $k -Name MouseSpeed -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold1 -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold2 -Value '0'",
     restore: "$b=$env:TWEAK_BACKUP|ConvertFrom-Json; $k='HKCU:\\Control Panel\\Mouse'; Set-ItemProperty -Path $k -Name MouseSpeed -Value ([string]$b.MouseSpeed); Set-ItemProperty -Path $k -Name MouseThreshold1 -Value ([string]$b.MouseThreshold1); Set-ItemProperty -Path $k -Name MouseThreshold2 -Value ([string]$b.MouseThreshold2)"
   },
   'cpu-amd-power': {`);
+fixed = beforeReversible + reversible;
 fixed = fixed.replace("backups[backupKey] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };", "backups[backupKey] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString(), applied: false };");
 fixed = fixed.replace("      await runPowerShell(tweak.apply);\n      results.push({ id, name: tweak.name, status: 'applied', details:", "      await runPowerShell(tweak.apply);\n      backups[backupKey].applied = true;\n      saveBackups(backups);\n      results.push({ id, name: tweak.name, status: 'applied', details:");
 fixed = fixed.replace("ipcMain.handle('windows:getStatus', (event) => {", `ipcMain.handle('windows:getTweakStates', (event) => {
