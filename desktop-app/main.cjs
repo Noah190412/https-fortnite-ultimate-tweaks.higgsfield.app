@@ -36,13 +36,7 @@ const TWEAK_CHECKS = {
     name: 'AMD-Prozessor / Chipsatz',
     script: "Get-CimInstance Win32_Processor | ForEach-Object { \"$($_.Name) — $($_.Manufacturer)\" }"
   },
-  'input-mouse-accel': {
-    name: 'Mausbeschleunigung',
-    snapshot: "$p=Get-ItemProperty 'HKCU:\\Control Panel\\Mouse'; @{MouseSpeed=[string]$p.MouseSpeed;MouseThreshold1=[string]$p.MouseThreshold1;MouseThreshold2=[string]$p.MouseThreshold2}|ConvertTo-Json -Compress",
-    apply: "$k='HKCU:\\Control Panel\\Mouse'; Set-ItemProperty -Path $k -Name MouseSpeed -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold1 -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold2 -Value '0'",
-    restore: "$b=$env:TWEAK_BACKUP|ConvertFrom-Json; $k='HKCU:\\Control Panel\\Mouse'; Set-ItemProperty -Path $k -Name MouseSpeed -Value ([string]$b.MouseSpeed); Set-ItemProperty -Path $k -Name MouseThreshold1 -Value ([string]$b.MouseThreshold1); Set-ItemProperty -Path $k -Name MouseThreshold2 -Value ([string]$b.MouseThreshold2)"
-  },
-  'cpu-amd-power': {
+    'cpu-amd-power': {
     name: 'Windows-Energieprofil',
     script: "powercfg /getactivescheme"
   },
@@ -161,6 +155,12 @@ const REVERSIBLE_TWEAKS = {
     snapshot: "$paths=@('HKCU:\\Control Panel\\Accessibility\\StickyKeys','HKCU:\\Control Panel\\Accessibility\\Keyboard Response'); $o=@(); foreach($p in $paths){$x=Get-ItemProperty -Path $p -ErrorAction SilentlyContinue; $o+=@{path=$p;exists=(Test-Path $p);flags=$(if($null -ne $x){[string]$x.Flags}else{$null})}}; ConvertTo-Json -InputObject $o -Compress -Depth 4",
     apply: "$a='HKCU:\\Control Panel\\Accessibility\\StickyKeys'; $b='HKCU:\\Control Panel\\Accessibility\\Keyboard Response'; New-Item -Path $a -Force|Out-Null; New-Item -Path $b -Force|Out-Null; Set-ItemProperty -Path $a -Name Flags -Value '506'; Set-ItemProperty -Path $b -Name Flags -Value '122'",
     restore: "$items=$env:TWEAK_BACKUP|ConvertFrom-Json; foreach($i in $items){if($i.exists){New-Item -Path $i.path -Force|Out-Null; if($null -ne $i.flags){Set-ItemProperty -Path $i.path -Name Flags -Value ([string]$i.flags)}else{Remove-ItemProperty -Path $i.path -Name Flags -ErrorAction SilentlyContinue}}else{Remove-ItemProperty -Path $i.path -Name Flags -ErrorAction SilentlyContinue}}"
+  },
+  'input-mouse-accel': {
+    name: 'Mausbeschleunigung',
+    snapshot: "$p=Get-ItemProperty 'HKCU:\\Control Panel\\Mouse'; @{MouseSpeed=[string]$p.MouseSpeed;MouseThreshold1=[string]$p.MouseThreshold1;MouseThreshold2=[string]$p.MouseThreshold2}|ConvertTo-Json -Compress",
+    apply: "$k='HKCU:\\Control Panel\\Mouse'; Set-ItemProperty -Path $k -Name MouseSpeed -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold1 -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold2 -Value '0'",
+    restore: "$b=$env:TWEAK_BACKUP|ConvertFrom-Json; $k='HKCU:\\Control Panel\\Mouse'; Set-ItemProperty -Path $k -Name MouseSpeed -Value ([string]$b.MouseSpeed); Set-ItemProperty -Path $k -Name MouseThreshold1 -Value ([string]$b.MouseThreshold1); Set-ItemProperty -Path $k -Name MouseThreshold2 -Value ([string]$b.MouseThreshold2)"
   },
   'cpu-amd-power': {
     name: 'AMD-System: Windows-Energieplan',
