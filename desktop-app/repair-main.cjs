@@ -46,14 +46,14 @@ reversible = reversible.replace("  'cpu-amd-power': {", String.raw`  'net-energy
   'cpu-amd-power': {`);
 fixed = beforeReversible + reversible;
 fixed = fixed.replace("backups[backupKey] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };", "backups[backupKey] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString(), applied: false };");
-fixed = fixed.replace("      await runPowerShell(tweak.apply);\n      results.push({ id, name: tweak.name, status: 'applied', details:", "      await runPowerShell(tweak.apply);\n      backups[backupKey].applied = true;\n      saveBackups(backups);\n      results.push({ id, name: tweak.name, status: 'applied', details:");
+fixed = fixed.replace("      await runPowerShell(tweak.apply);\n      results.push({ id, name: tweak.name, status: 'applied', details:", "      await runPowerShell(tweak.apply);\n      backups[backupKey].applied = true;\n      backups[backupKey].appliedId = id;\n      saveBackups(backups);\n      results.push({ id, name: tweak.name, status: 'applied', details:");
 fixed = fixed.replace("ipcMain.handle('windows:getStatus', (event) => {", `ipcMain.handle('windows:getTweakStates', (event) => {
   assertTrustedSender(event);
   if (process.platform !== 'win32') throw new Error('Diese Statusprüfung ist nur unter Windows verfügbar.');
   const backups = loadBackups();
   const activeIds = Object.entries(backups)
     .filter(([, entry]) => entry && entry.applied !== false)
-    .flatMap(([key]) => key === 'win-power' ? ['win-power', 'cpu-amd-power', 'cpu-intel-power'] : [key]);
+    .flatMap(([key, entry]) => [entry.appliedId || key]);
   return { activeIds };
 });
 
