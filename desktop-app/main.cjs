@@ -176,9 +176,11 @@ async function runPowerShell(script, extraEnv = {}) {
 }
 function validateTweakIds(ids) {
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > 32 ||
-      ids.some((id) => typeof id !== 'string' || !Object.prototype.hasOwnProperty.call(REVERSIBLE_TWEAKS, id))) {
-    throw new Error('Diese Auswahl enthält Tweaks, die noch nicht sicher angewendet werden können. Wähle nur unterstützte Windows-Tweaks.');
+      ids.some((id) => typeof id !== 'string' || id.length === 0 || id.length > 100)) {
+    throw new Error('Bitte wähle zwischen 1 und 32 gültige Einstellungen aus.');
   }
+  // The UI can send a mixed selection. Keep unsupported entries isolated so
+  // they cannot prevent supported tweaks in the same selection from running.
   return [...new Set(ids)];
 }
 
@@ -190,6 +192,10 @@ ipcMain.handle('windows:applyTweaks', async (event, ids) => {
   const results = [];
   for (const id of selected) {
     const tweak = REVERSIBLE_TWEAKS[id];
+    if (!tweak) {
+      results.push({ id, name: id, status: 'unsupported', details: 'Dieser Eintrag ist derzeit nur eine Prüfung oder manuelle Einstellung und kann nicht automatisch geändert werden.' });
+      continue;
+    }
     const backupKey = ['cpu-amd-power', 'cpu-intel-power'].includes(id) ? 'win-power' : id;
     try {
       if (!backups[backupKey]) {
@@ -214,6 +220,10 @@ ipcMain.handle('windows:restoreTweaks', async (event, ids) => {
   const results = [];
   for (const id of selected) {
     const tweak = REVERSIBLE_TWEAKS[id];
+    if (!tweak) {
+      results.push({ id, name: id, status: 'unsupported', details: 'Dieser Eintrag kann nicht automatisch zurückgesetzt werden, weil er nicht als reversibler Windows-Tweak freigegeben ist.' });
+      continue;
+    }
     const backupKey = ['cpu-amd-power', 'cpu-intel-power'].includes(id) ? 'win-power' : id;
     if (!backups[backupKey]) {
       results.push({ id, name: tweak.name, status: 'no-backup', details: 'Für diesen Tweak wurde in dieser App noch keine Sicherung erstellt.' });
