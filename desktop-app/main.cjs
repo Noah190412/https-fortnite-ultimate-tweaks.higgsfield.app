@@ -10,7 +10,7 @@ const SITE_URL = 'https://fortnite-ultimate-tweaks.higgsfield.app';
 const TWEAK_CHECKS = {
   'net-energy': {
     name: 'Energiesparen des Netzwerkadapters',
-    script: "$items = Get-NetAdapterPowerManagement -Name '*' -ErrorAction Stop; $items | ForEach-Object { \"$($_.Name): Energiesparmodus $($_.AllowComputerToTurnOff)\" }"
+    script: "Get-NetAdapter -ErrorAction Stop | ForEach-Object { try { $p=Get-NetAdapterPowerManagement -Name $_.Name -ErrorAction Stop; \"$($_.Name): Energiesparmodus $($p.AllowComputerToTurnOff)\" } catch { \"$($_.Name): Prüfung nicht möglich: $($_.Exception.Message)\" } }"
   },
   'net-background': {
     name: 'Hintergrund-Downloads',
@@ -35,6 +35,12 @@ const TWEAK_CHECKS = {
   'cpu-amd-chipset': {
     name: 'AMD-Prozessor / Chipsatz',
     script: "Get-CimInstance Win32_Processor | ForEach-Object { \"$($_.Name) — $($_.Manufacturer)\" }"
+  },
+  'input-mouse-accel': {
+    name: 'Mausbeschleunigung',
+    snapshot: "$p=Get-ItemProperty 'HKCU:\\Control Panel\\Mouse'; @{MouseSpeed=[string]$p.MouseSpeed;MouseThreshold1=[string]$p.MouseThreshold1;MouseThreshold2=[string]$p.MouseThreshold2}|ConvertTo-Json -Compress",
+    apply: "$k='HKCU:\\Control Panel\\Mouse'; Set-ItemProperty -Path $k -Name MouseSpeed -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold1 -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold2 -Value '0'",
+    restore: "$b=$env:TWEAK_BACKUP|ConvertFrom-Json; $k='HKCU:\\Control Panel\\Mouse'; Set-ItemProperty -Path $k -Name MouseSpeed -Value ([string]$b.MouseSpeed); Set-ItemProperty -Path $k -Name MouseThreshold1 -Value ([string]$b.MouseThreshold1); Set-ItemProperty -Path $k -Name MouseThreshold2 -Value ([string]$b.MouseThreshold2)"
   },
   'cpu-amd-power': {
     name: 'Windows-Energieprofil',
@@ -79,6 +85,22 @@ const TWEAK_CHECKS = {
   'input-key-filter': {
     name: 'Einrast- und Filtertasten',
     script: "$a = Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\StickyKeys' -ErrorAction SilentlyContinue; $b = Get-ItemProperty 'HKCU:\\Control Panel\\Accessibility\\Keyboard Response' -ErrorAction SilentlyContinue; \"Einrasttasten-Flags: $($a.Flags); Filtertasten-Flags: $($b.Flags)\""
+  },
+  'input-mouse-accel': {
+    name: 'Mausbeschleunigung',
+    script: "$p=Get-ItemProperty 'HKCU:\\Control Panel\\Mouse'; \"MouseSpeed: $($p.MouseSpeed); Schwelle 1: $($p.MouseThreshold1); Schwelle 2: $($p.MouseThreshold2)\""
+  },
+  'ram-info': {
+    name: 'Arbeitsspeicher',
+    script: "$c=Get-CimInstance Win32_ComputerSystem; $o=Get-CimInstance Win32_OperatingSystem; \"Installiert: $([math]::Round($c.TotalPhysicalMemory/1GB,1)) GB; verfügbar: $([math]::Round($o.FreePhysicalMemory/1MB,1)) GB\""
+  },
+  'storage-info': {
+    name: 'Laufwerke',
+    script: "Get-Volume | Where-Object DriveLetter | ForEach-Object { \"$($_.DriveLetter): $($_.FileSystemLabel) — frei $([math]::Round($_.SizeRemaining/1GB,1)) GB von $([math]::Round($_.Size/1GB,1)) GB\" }"
+  },
+  'services-info': {
+    name: 'Windows-Dienste',
+    script: "Get-Service -Name BITS,DoSvc,SysMain,WSearch -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.DisplayName): $($_.Status)\" }"
   },
   'input-usb-power': {
     name: 'USB-Geräte',
@@ -200,10 +222,12 @@ ipcMain.handle('windows:applyTweaks', async (event, ids) => {
     try {
       if (!backups[backupKey]) {
         const raw = await runPowerShell(tweak.snapshot);
-        backups[backupKey] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };
+        backups[backupKey] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString(), sourceId: id, applied: false };
         saveBackups(backups);
       }
       await runPowerShell(tweak.apply);
+      backups[backupKey] = { ...backups[backupKey], sourceId: id, applied: true };
+      saveBackups(backups);
       results.push({ id, name: tweak.name, status: 'applied', details: 'Änderung wurde angewendet. Die ursprüngliche Einstellung ist lokal gesichert.' });
     } catch (error) {
       results.push({ id, name: tweak.name, status: 'error', details: error?.message || 'Änderung fehlgeschlagen.' });
@@ -271,6 +295,15 @@ ipcMain.handle('windows:getStatus', (event) => {
     version: process.getSystemVersion(),
     integrationVersion: '1.3.1'
   };
+});
+
+ipcMain.handle('windows:getTweakStates', (event) => {
+  assertTrustedSender(event);
+  const backups = loadBackups();
+  const activeIds = Object.entries(backups)
+    .filter(([, record]) => record && record.applied !== false)
+    .map(([key, record]) => record.sourceId || key);
+  return { activeIds };
 });
 
 ipcMain.handle('windows:inspectTweaks', async (event, ids) => {
