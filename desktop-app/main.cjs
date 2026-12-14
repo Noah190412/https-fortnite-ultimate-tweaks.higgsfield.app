@@ -192,7 +192,7 @@ ipcMain.handle('windows:applyTweaks', async (event, ids) => {
     try {
       if (!backups[id]) {
         const raw = await runPowerShell(tweak.snapshot);
-        backups[id] = { snapshot: id === 'win-power' ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };
+        backups[id] = { snapshot: ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? raw.trim() : JSON.parse(raw), savedAt: new Date().toISOString() };
         saveBackups(backups);
       }
       await runPowerShell(tweak.apply);
@@ -218,7 +218,7 @@ ipcMain.handle('windows:restoreTweaks', async (event, ids) => {
     }
     try {
       const snapshot = backups[id].snapshot;
-      const backupValue = id === 'win-power' ? String(snapshot) : JSON.stringify(snapshot);
+      const backupValue = ['win-power', 'cpu-amd-power', 'cpu-intel-power'].includes(id) ? String(snapshot) : JSON.stringify(snapshot);
       await runPowerShell(tweak.restore, { TWEAK_BACKUP: backupValue });
       delete backups[id];
       saveBackups(backups);
@@ -256,7 +256,7 @@ ipcMain.handle('windows:getStatus', (event) => {
     connected: process.platform === 'win32',
     platform: process.platform,
     version: process.getSystemVersion(),
-    integrationVersion: '1.2.0'
+    integrationVersion: '1.3.0'
   };
 });
 
