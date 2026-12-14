@@ -127,6 +127,30 @@ const REVERSIBLE_TWEAKS = {
     snapshot: "$s=powercfg /getactivescheme | Out-String; if($s -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})'){$Matches[1]}else{throw 'Aktiver Energieplan konnte nicht ermittelt werden.'}",
     apply: "powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c; if($LASTEXITCODE -ne 0){throw 'Höchstleistungs-Energieplan konnte nicht aktiviert werden.'}",
     restore: "powercfg /setactive $env:TWEAK_BACKUP; if($LASTEXITCODE -ne 0){throw 'Gesicherter Energieplan konnte nicht wiederhergestellt werden.'}"
+  },
+  'input-key-repeat': {
+    name: 'Tastatur-Wiederholrate',
+    snapshot: "$p=Get-ItemProperty 'HKCU:\\Control Panel\\Keyboard'; @{KeyboardDelay=[string]$p.KeyboardDelay;KeyboardSpeed=[string]$p.KeyboardSpeed}|ConvertTo-Json -Compress",
+    apply: "$k='HKCU:\\Control Panel\\Keyboard'; Set-ItemProperty -Path $k -Name KeyboardDelay -Value '0'; Set-ItemProperty -Path $k -Name KeyboardSpeed -Value '31'",
+    restore: "$b=$env:TWEAK_BACKUP|ConvertFrom-Json; $k='HKCU:\\Control Panel\\Keyboard'; Set-ItemProperty -Path $k -Name KeyboardDelay -Value ([string]$b.KeyboardDelay); Set-ItemProperty -Path $k -Name KeyboardSpeed -Value ([string]$b.KeyboardSpeed)"
+  },
+  'input-key-filter': {
+    name: 'Einrast- und Filtertasten',
+    snapshot: "$paths=@('HKCU:\\Control Panel\\Accessibility\\StickyKeys','HKCU:\\Control Panel\\Accessibility\\Keyboard Response'); $o=@(); foreach($p in $paths){$x=Get-ItemProperty -Path $p -ErrorAction SilentlyContinue; $o+=@{path=$p;exists=(Test-Path $p);flags=$(if($null -ne $x){[string]$x.Flags}else{$null})}}; ConvertTo-Json -InputObject $o -Compress -Depth 4",
+    apply: "$a='HKCU:\\Control Panel\\Accessibility\\StickyKeys'; $b='HKCU:\\Control Panel\\Accessibility\\Keyboard Response'; New-Item -Path $a -Force|Out-Null; New-Item -Path $b -Force|Out-Null; Set-ItemProperty -Path $a -Name Flags -Value '506'; Set-ItemProperty -Path $b -Name Flags -Value '122'",
+    restore: "$items=$env:TWEAK_BACKUP|ConvertFrom-Json; foreach($i in $items){if($i.exists){New-Item -Path $i.path -Force|Out-Null; if($null -ne $i.flags){Set-ItemProperty -Path $i.path -Name Flags -Value ([string]$i.flags)}else{Remove-ItemProperty -Path $i.path -Name Flags -ErrorAction SilentlyContinue}}else{Remove-ItemProperty -Path $i.path -Name Flags -ErrorAction SilentlyContinue}}"
+  },
+  'cpu-amd-power': {
+    name: 'AMD-System: Windows-Energieplan',
+    snapshot: "$s=powercfg /getactivescheme | Out-String; if($s -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})'){$Matches[1]}else{throw 'Aktiver Energieplan konnte nicht ermittelt werden.'}",
+    apply: "powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c; if($LASTEXITCODE -ne 0){throw 'Höchstleistungs-Energieplan konnte nicht aktiviert werden.'}",
+    restore: "powercfg /setactive $env:TWEAK_BACKUP; if($LASTEXITCODE -ne 0){throw 'Gesicherter Energieplan konnte nicht wiederhergestellt werden.'}"
+  },
+  'cpu-intel-power': {
+    name: 'Intel-System: Windows-Energieplan',
+    snapshot: "$s=powercfg /getactivescheme | Out-String; if($s -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})'){$Matches[1]}else{throw 'Aktiver Energieplan konnte nicht ermittelt werden.'}",
+    apply: "powercfg /setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c; if($LASTEXITCODE -ne 0){throw 'Höchstleistungs-Energieplan konnte nicht aktiviert werden.'}",
+    restore: "powercfg /setactive $env:TWEAK_BACKUP; if($LASTEXITCODE -ne 0){throw 'Gesicherter Energieplan konnte nicht wiederhergestellt werden.'}"
   }
 };
 
