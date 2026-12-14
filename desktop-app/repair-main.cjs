@@ -31,13 +31,7 @@ fixed = fixed.replace("  'win-game-mode': {", String.raw`  'input-mouse-accel': 
 const reversibleIndex = fixed.indexOf('const REVERSIBLE_TWEAKS = {');
 const beforeReversible = fixed.slice(0, reversibleIndex);
 let reversible = fixed.slice(reversibleIndex);
-reversible = reversible.replace("  'cpu-amd-power': {", String.raw`  'net-energy': {
-    name: 'Netzwerkadapter-Energiesparen deaktivieren',
-    snapshot: "$items=Get-NetAdapterPowerManagement -Name '*' -ErrorAction Stop | Select-Object Name,AllowComputerToTurnOff; ConvertTo-Json -InputObject @($items) -Compress -Depth 4",
-    apply: "$items=Get-NetAdapterPowerManagement -Name '*' -ErrorAction Stop; foreach($i in $items){if($i.AllowComputerToTurnOff -in @('Enabled','Disabled')){Set-NetAdapterPowerManagement -Name $i.Name -AllowComputerToTurnOff Disabled -ErrorAction Stop}}",
-    restore: "$items=$env:TWEAK_BACKUP|ConvertFrom-Json; foreach($i in @($items)){if($i.AllowComputerToTurnOff -in @('Enabled','Disabled')){Set-NetAdapterPowerManagement -Name $i.Name -AllowComputerToTurnOff $i.AllowComputerToTurnOff -ErrorAction Stop}}"
-  },
-  'input-mouse-accel': {
+reversible = reversible.replace("  'cpu-amd-power': {", String.raw`  'input-mouse-accel': {
     name: 'Mausbeschleunigung deaktivieren',
     snapshot: "$p=Get-ItemProperty 'HKCU:\\Control Panel\\Mouse'; @{MouseSpeed=[string]$p.MouseSpeed;MouseThreshold1=[string]$p.MouseThreshold1;MouseThreshold2=[string]$p.MouseThreshold2}|ConvertTo-Json -Compress",
     apply: "$k='HKCU:\\Control Panel\\Mouse'; Set-ItemProperty -Path $k -Name MouseSpeed -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold1 -Value '0'; Set-ItemProperty -Path $k -Name MouseThreshold2 -Value '0'",
