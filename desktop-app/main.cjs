@@ -144,7 +144,7 @@ function saveBackups(backups) {
 async function runPowerShell(script, extraEnv = {}) {
   const { stdout } = await execFileAsync(
     'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`],
     { windowsHide: true, timeout: 15000, maxBuffer: 256 * 1024, env: { ...process.env, ...extraEnv } }
   );
   return stdout.trim();
