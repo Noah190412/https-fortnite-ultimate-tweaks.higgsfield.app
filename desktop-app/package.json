@@ -1,7 +1,6 @@
-
 {
   "name": "fortnite-ultimate-tweaks-desktop",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Fortnite Ultimate Tweaks Windows App",
   "main": "main.cjs",
   "author": "",
@@ -26,7 +25,9 @@
       "package.json"
     ],
     "win": {
-      "target": ["nsis"],
+      "target": [
+        "nsis"
+      ],
       "artifactName": "Fortnite-Ultimate-Tweaks-Setup-${version}.${ext}"
     },
     "nsis": {
