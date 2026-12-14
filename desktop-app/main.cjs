@@ -259,7 +259,7 @@ ipcMain.handle('windows:getStatus', (event) => {
     connected: process.platform === 'win32',
     platform: process.platform,
     version: process.getSystemVersion(),
-    integrationVersion: '1.3.0'
+    integrationVersion: '1.3.1'
   };
 });
 
